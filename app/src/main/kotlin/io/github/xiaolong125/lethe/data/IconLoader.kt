@@ -32,21 +32,43 @@ class IconLoader(context: Context, sizeDp: Int) {
   fun cached(pkg: String): ImageBitmap? = cache.get(pkg)
 
   /** @return the icon, or null when the package has none readable (UI then shows the default icon). */
-  suspend fun load(pkg: String): ImageBitmap? {
+  suspend fun load(pkg: String, sourceDir: String? = null): ImageBitmap? {
     cache.get(pkg)?.let { return it }
     return withContext(decodeDispatcher) {
-      try {
+      val drawable = runCatching {
         val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
           pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_UNINSTALLED_PACKAGES.toLong()))
         } else {
           @Suppress("DEPRECATION")
           pm.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
         }
-        pm.getApplicationIcon(info).toBitmap(sizePx, sizePx).asImageBitmap().also { cache.put(pkg, it) }
-      } catch (e: Exception) {
-        Log.w(TAG, "icon failed for $pkg", e)
-        null
+        pm.getApplicationIcon(info)
+      }.getOrNull() ?: sourceDir?.let { path ->
+        // Packages installed only in a secondary/dual user may not be visible to user 0's PackageManager;
+        // fall back to reading the APK archive directly if readable.
+        runCatching {
+          val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(0))
+          } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(path, 0)
+          }
+          val appInfo = pkgInfo?.applicationInfo?.apply {
+            this.sourceDir = path
+            publicSourceDir = path
+          }
+          appInfo?.let { pm.getApplicationIcon(it) }
+        }.getOrNull()
       }
+      if (drawable == null) {
+        Log.w(TAG, "icon failed for $pkg")
+        return@withContext null
+      }
+      runCatching {
+        drawable.toBitmap(sizePx, sizePx).asImageBitmap().also { cache.put(pkg, it) }
+      }.onFailure {
+        Log.w(TAG, "icon bitmap decode failed for $pkg", it)
+      }.getOrNull()
     }
   }
 

@@ -12,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -44,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.xiaolong125.lethe.R
+import io.github.xiaolong125.lethe.core.UserSpace
 import io.github.xiaolong125.lethe.data.ConnectionState
 import io.github.xiaolong125.lethe.ui.theme.DroidGreen
 import io.github.xiaolong125.lethe.ui.theme.GlowMint
@@ -62,6 +67,12 @@ private val GlassBorder = Color.White.copy(alpha = 0.16f)
 fun RiverHeader(
   connection: ConnectionState,
   ownerUser: Boolean,
+  spaces: List<UserSpace>,
+  spacesLoaded: Boolean,
+  activeSpace: UserSpace,
+  onSelectSpace: (UserSpace) -> Unit,
+  onRequestDualSpace: () -> Unit,
+  onRefreshSpaces: () -> Unit,
   onConnect: () -> Unit,
   onOpenShizuku: () -> Unit,
   onRefresh: () -> Unit,
@@ -74,7 +85,7 @@ fun RiverHeader(
       .background(Brush.linearGradient(listOf(RiverTop, RiverBottom))),
   ) {
     GlowSwoosh(Modifier.matchParentSize())
-    Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 22.dp)) {
+    Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 18.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         GlowingLogo()
         Text(
@@ -88,9 +99,107 @@ fun RiverHeader(
         Spacer(Modifier.width(8.dp))
         GlassIconButton(R.drawable.ic_log, "执行日志", onLogs)
       }
-      Spacer(Modifier.height(20.dp))
+      Spacer(Modifier.height(18.dp))
       StatusPanel(connection, ownerUser, onConnect, onOpenShizuku)
+      if (ownerUser) {
+        Spacer(Modifier.height(12.dp))
+        SpaceSwitcher(
+          connection = connection,
+          spaces = spaces,
+          spacesLoaded = spacesLoaded,
+          activeSpace = activeSpace,
+          onSelectSpace = onSelectSpace,
+          onRequestDualSpace = onRequestDualSpace,
+          onRefreshSpaces = onRefreshSpaces,
+        )
+      }
     }
+  }
+}
+
+@Composable
+private fun SpaceSwitcher(
+  connection: ConnectionState,
+  spaces: List<UserSpace>,
+  spacesLoaded: Boolean,
+  activeSpace: UserSpace,
+  onSelectSpace: (UserSpace) -> Unit,
+  onRequestDualSpace: () -> Unit,
+  onRefreshSpaces: () -> Unit,
+) {
+  Row(
+    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    spaces.forEach { space ->
+      SpacePill(
+        label = space.displayLabel,
+        selected = space.id == activeSpace.id,
+        onClick = { onSelectSpace(space) },
+      )
+    }
+    if (!connection.connected) {
+      SpaceActionPill(
+        label = if (connection.alive) "双开空间 · 连接查看" else "双开空间 · 需 Shizuku",
+        onClick = onRequestDualSpace,
+      )
+    } else if (spacesLoaded && spaces.size <= 1) {
+      SpaceActionPill(
+        label = "未检测到双开空间 · 点击重试",
+        onClick = onRefreshSpaces,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SpacePill(label: String, selected: Boolean, onClick: () -> Unit) {
+  val bg by animateColorAsState(if (selected) DroidGreen.copy(alpha = 0.22f) else Glass, label = "spaceBg")
+  val border by animateColorAsState(if (selected) DroidGreen.copy(alpha = 0.75f) else GlassBorder, label = "spaceBorder")
+  val textColor by animateColorAsState(if (selected) DroidGreen else OnRiverMuted, label = "spaceText")
+  val shape = RoundedCornerShape(16.dp)
+  Row(
+    Modifier
+      .clip(shape)
+      .background(bg)
+      .border(1.dp, border, shape)
+      .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+      .padding(horizontal = 12.dp, vertical = 7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    if (selected) {
+      Box(Modifier.size(6.dp).clip(CircleShape).background(DroidGreen))
+      Spacer(Modifier.width(6.dp))
+    }
+    Text(
+      label,
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+      color = textColor,
+      maxLines = 1,
+    )
+  }
+}
+
+@Composable
+private fun SpaceActionPill(label: String, onClick: () -> Unit) {
+  val shape = RoundedCornerShape(16.dp)
+  Row(
+    Modifier
+      .clip(shape)
+      .background(Glass.copy(alpha = 0.06f))
+      .border(1.dp, GlassBorder.copy(alpha = 0.14f), shape)
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 12.dp, vertical = 7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      label,
+      style = MaterialTheme.typography.labelMedium,
+      color = OnRiverMuted,
+      maxLines = 1,
+    )
   }
 }
 
@@ -123,11 +232,11 @@ private fun GlassIconButton(@DrawableRes icon: Int, description: String, onClick
 @Composable
 private fun StatusPanel(c: ConnectionState, ownerUser: Boolean, onConnect: () -> Unit, onOpenShizuku: () -> Unit) {
   val (title, hint, tone) = when {
-    !ownerUser -> Triple("请在主用户中运行", "本工具只处理用户 0 下的应用", StatusOff)
-    !c.alive -> Triple("Shizuku 未运行", "浏览无需授权；卸载前请先启动 Shizuku", StatusOff)
+    !ownerUser -> Triple("请在主用户中运行", "请在主用户中安装并打开本工具", StatusOff)
+    !c.alive -> Triple("Shizuku 未运行", "主空间浏览无需授权；管理双开或卸载需启动 Shizuku", StatusOff)
     c.binding -> Triple("正在连接卸载服务…", "首次连接需在 Shizuku 弹窗中允许", StatusWarn)
-    c.connected -> Triple("已连接 · 可以卸载", "以 ${if (c.uid == 0) "Root" else "Shell"} 身份运行 · UID ${c.uid}", StatusOk)
-    else -> Triple("Shizuku 已运行", "点击连接并授权后即可卸载", StatusWarn)
+    c.connected -> Triple("已连接 · 可以管理与卸载", "以 ${if (c.uid == 0) "Root" else "Shell"} 身份运行 · UID ${c.uid}", StatusOk)
+    else -> Triple("Shizuku 已运行", "点击连接并授权后可卸载及管理双开空间", StatusWarn)
   }
   val accent by animateColorAsState(tone, label = "statusAccent")
   val shape = RoundedCornerShape(24.dp)
@@ -196,4 +305,3 @@ private fun GlowSwoosh(modifier: Modifier) {
     }
   }
 }
-

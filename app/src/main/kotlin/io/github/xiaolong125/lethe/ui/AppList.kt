@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +30,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -40,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,11 +57,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -64,7 +76,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.CompletableDeferred
+import kotlin.math.roundToInt
 import io.github.xiaolong125.lethe.R
 import io.github.xiaolong125.lethe.core.AppCounts
 import io.github.xiaolong125.lethe.core.AppEntry
@@ -76,6 +97,7 @@ import io.github.xiaolong125.lethe.data.IconLoader
 @Composable
 fun SearchBar(
   pinned: Boolean,
+  topInset: Dp,
   query: String,
   filter: AppFilter,
   sort: AppSort,
@@ -83,31 +105,32 @@ fun SearchBar(
   onQuery: (String) -> Unit,
   onFilter: (AppFilter) -> Unit,
   onSort: (AppSort) -> Unit,
+  onSearchFieldBounds: (Rect) -> Unit = {},
 ) {
   val focus = LocalFocusManager.current
-  val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  val topInset by animateDpAsState(if (pinned) statusBar else 0.dp, label = "searchTopInset")
   Surface(color = MaterialTheme.colorScheme.background, shadowElevation = if (pinned) 3.dp else 0.dp) {
     Column(Modifier.fillMaxWidth().padding(top = topInset).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 8.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        TextField(
-          value = query,
-          onValueChange = onQuery,
-          modifier = Modifier.weight(1f),
-          singleLine = true,
-          shape = RoundedCornerShape(28.dp),
-          placeholder = { Text("搜索名称或包名") },
-          leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-          trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { onQuery("") }) { Text("清空") } },
-          colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-          ),
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-          keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-        )
+        SearchTextContextMenu(Modifier.weight(1f)) {
+          TextField(
+            value = query,
+            onValueChange = onQuery,
+            modifier = Modifier.fillMaxWidth().onGloballyPositioned { onSearchFieldBounds(it.boundsInWindow()) },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            placeholder = { Text("搜索名称或包名") },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+            trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { onQuery("") }) { Text("清空") } },
+            colors = TextFieldDefaults.colors(
+              focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+              unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+              focusedIndicatorColor = Color.Transparent,
+              unfocusedIndicatorColor = Color.Transparent,
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+          )
+        }
         SortMenu(sort, onSort)
       }
       Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,6 +148,104 @@ fun SearchBar(
 }
 
 private data class FilterSpec(val filter: AppFilter, val label: String, val count: Int, @DrawableRes val icon: Int)
+
+private class ActiveContextMenu(
+  val session: TextContextMenuSession,
+  val dataProvider: TextContextMenuDataProvider,
+)
+
+private class SearchContextMenuProvider : TextContextMenuProvider {
+  var active by mutableStateOf<ActiveContextMenu?>(null)
+    private set
+
+  override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+    val done = CompletableDeferred<Unit>()
+    val session = object : TextContextMenuSession {
+      override fun close() {
+        done.complete(Unit)
+      }
+    }
+    val entry = ActiveContextMenu(session, dataProvider)
+    active = entry
+    try {
+      done.await()
+    } finally {
+      if (active === entry) active = null
+    }
+  }
+}
+
+/**
+ * Renders the search field's text context menu (Paste / Copy / Cut / Select All) as an opaque Material 3 Popup
+ * positioned below the field so it never overlaps the dark RiverHeader or blends into translucent OEM toolbars.
+ */
+@Composable
+private fun SearchTextContextMenu(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+  val density = LocalDensity.current
+  val gapPx = with(density) { 8.dp.roundToPx() }
+  val marginPx = with(density) { 12.dp.roundToPx() }
+  val provider = remember { SearchContextMenuProvider() }
+  var anchorCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+  Box(modifier.onGloballyPositioned { anchorCoords = it }) {
+    CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides provider) {
+      content()
+    }
+    provider.active?.let { menu ->
+      val items = menu.dataProvider.data().components.filterIsInstance<TextContextMenuItem>()
+      if (items.isNotEmpty()) {
+        val positionProvider = remember(menu, gapPx, marginPx) {
+          object : PopupPositionProvider {
+            override fun calculatePosition(
+              anchorBounds: IntRect,
+              windowSize: IntSize,
+              layoutDirection: LayoutDirection,
+              popupContentSize: IntSize,
+            ): IntOffset {
+              val coords = anchorCoords
+              val localBounds = if (coords != null && coords.isAttached) menu.dataProvider.contentBounds(coords) else Rect.Zero
+              val centerX = anchorBounds.left + ((localBounds.left + localBounds.right) / 2f).roundToInt()
+              val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+              val x = (centerX - popupContentSize.width / 2).coerceIn(marginPx, maxX)
+              val belowY = anchorBounds.bottom + gapPx
+              val aboveY = anchorBounds.top - popupContentSize.height - gapPx
+              val y = if (belowY + popupContentSize.height <= windowSize.height - marginPx || aboveY < marginPx) {
+                belowY
+              } else {
+                aboveY
+              }
+              return IntOffset(x, y)
+            }
+          }
+        }
+        Popup(
+          popupPositionProvider = positionProvider,
+          onDismissRequest = { menu.session.close() },
+          properties = PopupProperties(focusable = false, dismissOnBackPress = true, dismissOnClickOutside = true),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              items.forEach { item ->
+                TextButton(onClick = { item.onClick(menu.session) }) {
+                  Text(item.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
 
 /**
  * Compact icon card used in the pinned filter bar. Selection mirrors the launcher art: a green gradient fill,
@@ -216,9 +337,9 @@ private sealed interface IconState {
  * which `painterResource` cannot load and would crash on.
  */
 @Composable
-fun AppIcon(pkg: String, name: String, icons: IconLoader, size: Dp, modifier: Modifier = Modifier) {
-  val state by produceState(icons.cached(pkg)?.let { IconState.Ready(it) } ?: IconState.Loading, pkg) {
-    if (value is IconState.Loading) value = icons.load(pkg)?.let { IconState.Ready(it) } ?: IconState.Missing
+fun AppIcon(pkg: String, name: String, icons: IconLoader, size: Dp, modifier: Modifier = Modifier, sourceDir: String? = null) {
+  val state by produceState(icons.cached(pkg)?.let { IconState.Ready(it) } ?: IconState.Loading, pkg, sourceDir) {
+    if (value is IconState.Loading) value = icons.load(pkg, sourceDir)?.let { IconState.Ready(it) } ?: IconState.Missing
   }
   when (val s = state) {
     is IconState.Ready -> Image(s.bitmap, contentDescription = null, modifier = modifier.size(size))
@@ -251,7 +372,7 @@ fun AppCard(app: AppEntry, protected: Boolean, icons: IconLoader, onClick: () ->
       .alpha(if (app.installed) 1f else 0.7f),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    AppIcon(app.pkg, app.name, icons, ICON_DP.dp, Modifier.clip(RoundedCornerShape(12.dp)))
+    AppIcon(app.pkg, app.name, icons, ICON_DP.dp, Modifier.clip(RoundedCornerShape(12.dp)), sourceDir = app.sourceDir)
     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(

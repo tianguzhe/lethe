@@ -10,6 +10,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,7 +46,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -67,6 +77,8 @@ private class NoticeVisuals(override val message: String, val error: Boolean) : 
 @Composable
 fun MainScreen(viewModel: MainViewModel = viewModel()) {
   val list by viewModel.list.collectAsStateWithLifecycle()
+  val spaces by viewModel.spaces.collectAsStateWithLifecycle()
+  val spacesLoaded by viewModel.spacesLoaded.collectAsStateWithLifecycle()
   val connection by viewModel.connection.collectAsStateWithLifecycle()
   val operation by viewModel.operation.collectAsStateWithLifecycle()
   val confirm by viewModel.confirm.collectAsStateWithLifecycle()
@@ -93,18 +105,60 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
   }
 
   val listState = rememberLazyListState()
-  // The search bar only needs the status-bar inset once the header has scrolled away and it is pinned at the top.
-  val searchPinned by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-  // The river header is always dark, so status-bar icons must be light over it; once the search bar is pinned
-  // the bar sits on the theme background and the icons follow the theme.
+  val focusManager = LocalFocusManager.current
+  var searchFieldBounds by remember { mutableStateOf(Rect.Zero) }
+  var rootOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+  // Dismiss the search focus (and its paste toolbar) when scrolling, switching spaces, or opening a sheet.
+  LaunchedEffect(listState.isScrollInProgress) {
+    if (listState.isScrollInProgress) focusManager.clearFocus()
+  }
+  LaunchedEffect(list.activeSpace.id, selected != null) {
+    focusManager.clearFocus()
+  }
+  // Continuously grow the search bar's top inset as the header scrolls through the status bar region so the
+  // search field stops cleanly below the status bar without overshooting upward and bouncing back down.
+  val density = LocalDensity.current
+  val statusBarPx = WindowInsets.statusBars.getTop(density)
+  val searchTopInsetPx by remember(statusBarPx) {
+    derivedStateOf {
+      if (listState.firstVisibleItemIndex > 0) {
+        statusBarPx
+      } else {
+        val header = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+        if (header == null) 0 else (statusBarPx - (header.offset + header.size)).coerceIn(0, statusBarPx)
+      }
+    }
+  }
+  val searchPinned by remember(statusBarPx) {
+    derivedStateOf { statusBarPx > 0 && searchTopInsetPx >= statusBarPx || listState.firstVisibleItemIndex > 0 }
+  }
+  // The river header is always dark, so status-bar icons must be light over it; once the search bar covers the
+  // status bar, the bar sits on the theme background and the icons follow the theme.
   val view = LocalView.current
   val lightBackground = !isSystemInDarkTheme()
-  LaunchedEffect(searchPinned, lightBackground) {
+  val lightStatusBar by remember(statusBarPx) {
+    derivedStateOf { (statusBarPx > 0 && searchTopInsetPx >= statusBarPx / 2) || listState.firstVisibleItemIndex > 0 }
+  }
+  LaunchedEffect(lightStatusBar, lightBackground) {
     val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
-    WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = searchPinned && lightBackground
+    WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = lightStatusBar && lightBackground
   }
 
-  Box(Modifier.fillMaxSize().imePadding()) {
+  Box(
+    Modifier
+      .fillMaxSize()
+      .imePadding()
+      .onGloballyPositioned { rootOffset = it.positionInWindow() }
+      .pointerInput(Unit) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+          val windowPos = down.position + rootOffset
+          if (!searchFieldBounds.isEmpty && !searchFieldBounds.contains(windowPos)) {
+            focusManager.clearFocus()
+          }
+        }
+      },
+  ) {
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
       state = listState,
@@ -116,19 +170,43 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
           RiverHeader(
             connection = connection,
             ownerUser = viewModel.ownerUser,
+            spaces = spaces,
+            spacesLoaded = spacesLoaded,
+            activeSpace = list.activeSpace,
+            onSelectSpace = viewModel::onSpaceChange,
+            onRequestDualSpace = {
+              if (!connection.alive) {
+                val launch = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+                if (launch != null) context.startActivity(launch) else showShizukuInstall = true
+              } else {
+                viewModel.requestDualSpace()
+              }
+            },
+            onRefreshSpaces = viewModel::loadSpaces,
             onConnect = viewModel::connect,
             onOpenShizuku = {
               val launch = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
               if (launch != null) context.startActivity(launch) else showShizukuInstall = true
             },
-            onRefresh = viewModel::loadApps,
+            onRefresh = viewModel::refreshAll,
             onLogs = { showLogs = true },
           )
         }
       }
       stickyHeader(key = "search") {
         Box(Modifier.widthIn(max = 840.dp)) {
-          SearchBar(searchPinned, list.query, list.filter, list.sort, list.counts, viewModel::onQueryChange, viewModel::onFilterChange, viewModel::onSortChange)
+          SearchBar(
+            pinned = searchPinned,
+            topInset = with(density) { searchTopInsetPx.toDp() },
+            query = list.query,
+            filter = list.filter,
+            sort = list.sort,
+            counts = list.counts,
+            onQuery = viewModel::onQueryChange,
+            onFilter = viewModel::onFilterChange,
+            onSort = viewModel::onSortChange,
+            onSearchFieldBounds = { searchFieldBounds = it },
+          )
         }
       }
       when {
@@ -136,11 +214,11 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
         list.visible.isEmpty() -> item(key = "empty") {
           when {
             list.query.isNotBlank() -> EmptyState("没有匹配的应用", "换个名称或包名试试")
-            list.filter == AppFilter.RESTORABLE -> EmptyState("没有可恢复的应用", "系统应用在用户 0 卸载后会出现在这里")
+            list.filter == AppFilter.RESTORABLE -> EmptyState("没有可恢复的应用", "应用在${list.activeSpace.detailedLabel}卸载后会出现在这里")
             else -> EmptyState("暂无应用", "点击右上角刷新按钮重新读取")
           }
         }
-        else -> items(list.visible, key = { it.pkg }) { app ->
+        else -> items(list.visible, key = { "${it.userId}:${it.pkg}" }) { app ->
           Box(Modifier.widthIn(max = 840.dp).animateItem()) {
             AppCard(app, viewModel.isProtected(app), viewModel.icons, onClick = { viewModel.select(app) })
           }
@@ -169,6 +247,7 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
   selected?.let { app ->
     AppDetailSheet(
       app = app,
+      space = viewModel.spaceOf(app.userId),
       protected = viewModel.isProtected(app),
       connected = connection.connected,
       icons = viewModel.icons,

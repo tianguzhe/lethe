@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.github.xiaolong125.lethe.R
 import io.github.xiaolong125.lethe.core.AppEntry
+import io.github.xiaolong125.lethe.core.UserSpace
 import io.github.xiaolong125.lethe.core.formatBytes
 import io.github.xiaolong125.lethe.data.IconLoader
 import java.text.SimpleDateFormat
@@ -57,6 +58,7 @@ import java.util.Locale
 @Composable
 fun AppDetailSheet(
   app: AppEntry,
+  space: UserSpace,
   protected: Boolean,
   connected: Boolean,
   icons: IconLoader,
@@ -69,7 +71,7 @@ fun AppDetailSheet(
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        AppIcon(app.pkg, app.name, icons, 64.dp, Modifier.clip(RoundedCornerShape(16.dp)))
+        AppIcon(app.pkg, app.name, icons, 64.dp, Modifier.clip(RoundedCornerShape(16.dp)), sourceDir = app.sourceDir)
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
           Text(app.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
           Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -93,11 +95,12 @@ fun AppDetailSheet(
 
       Spacer(Modifier.height(12.dp))
       val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
+      InfoRow("所属空间", space.detailedLabel)
       InfoRow("版本", app.versionName ?: "—")
       InfoRow("安装包大小", formatBytes(app.apkBytes))
       InfoRow("首次安装", if (app.firstInstallTime > 0) date.format(Date(app.firstInstallTime)) else "—")
       InfoRow("最近更新", if (app.lastUpdateTime > 0) date.format(Date(app.lastUpdateTime)) else "—")
-      InfoRow("状态", if (!app.installed) "用户 0 已卸载，系统保留安装包" else if (app.enabled) "已启用" else "已停用")
+      InfoRow("状态", if (!app.installed) "${space.detailedLabel}已卸载，系统保留安装包" else if (app.enabled) "已启用" else "已停用")
       app.sourceDir?.let { InfoRow("安装路径", it, mono = true) }
 
       Spacer(Modifier.height(20.dp))
@@ -111,12 +114,12 @@ fun AppDetailSheet(
         ) {
           Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.size(8.dp))
-          Text("卸载（用户 0）")
+          Text("卸载（${space.displayLabel}）")
         }
         else -> Button(onClick = onRestore, modifier = Modifier.fillMaxWidth().height(52.dp)) {
           Icon(painterResource(R.drawable.ic_restore), contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(Modifier.size(8.dp))
-          Text("恢复到用户 0")
+          Text("恢复到${space.displayLabel}")
         }
       }
     }
@@ -153,6 +156,7 @@ private fun Notice(text: String, icon: Int = R.drawable.ic_info) {
 @Composable
 fun ConfirmDialog(op: Operation, onConfirm: () -> Unit, onDismiss: () -> Unit) {
   val app = op.app
+  val space = op.space
   val uninstall = op.kind == OperationKind.UNINSTALL
   // System components can break core phone features, so they require an explicit acknowledgement.
   val needsAck = uninstall && app.system
@@ -167,10 +171,10 @@ fun ConfirmDialog(op: Operation, onConfirm: () -> Unit, onDismiss: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Text(
           if (uninstall) {
-            "将卸载用户 0 下的此应用，并删除其应用数据。此操作无法撤销数据。" +
+            "将卸载${space.detailedLabel}下的此应用，并删除其在该空间中的应用数据（不影响其他用户空间）。此操作无法撤销数据。" +
               if (app.system) "\n\n这是系统应用，卸载可能影响系统功能。系统通常仍保留其安装包，之后可在“可恢复”中恢复（数据不会恢复）。" else ""
           } else {
-            "将使用系统保留的安装包，为用户 0 重新安装此应用。之前删除的数据不会恢复。"
+            "将使用系统保留的安装包，为${space.detailedLabel}重新安装此应用。之前删除的数据不会恢复。"
           },
           style = MaterialTheme.typography.bodyMedium,
         )
@@ -204,7 +208,7 @@ fun ProgressDialog(op: Operation) {
     properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
     icon = { CircularProgressIndicator(Modifier.size(32.dp)) },
     title = { Text(if (op.kind == OperationKind.UNINSTALL) "正在卸载并核对…" else "正在恢复并核对…") },
-    text = { Text("${op.app.name}\n${op.app.pkg}", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+    text = { Text("${op.app.name}\n${op.app.pkg}\n${op.space.detailedLabel}", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
     confirmButton = {},
   )
 }

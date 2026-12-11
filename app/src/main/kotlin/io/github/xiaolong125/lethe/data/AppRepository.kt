@@ -6,30 +6,53 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import io.github.xiaolong125.lethe.IUninstallService
 import io.github.xiaolong125.lethe.core.AppEntry
+import io.github.xiaolong125.lethe.core.ServiceProtocol
+import io.github.xiaolong125.lethe.core.UserSpace
 import java.io.File
 import java.text.Collator
 
 private const val TAG = "AppRepository"
 
 /**
- * Reads package metadata visible to this (user 0) process. No icons are decoded here; see [IconLoader].
- * All functions block on PackageManager IPC and must run off the main thread.
+ * Reads package metadata for user 0 directly via PackageManager, and for other user spaces (such as dual-app
+ * spaces) via the Shizuku-backed [IUninstallService]. No icons are decoded here; see [IconLoader].
+ * All functions block on Binder IPC and must run off the main thread.
  */
 class AppRepository(context: Context) {
   private val pm = context.packageManager
   private val collator = Collator.getInstance()
 
   /**
-   * @return installed apps plus packages uninstalled for user 0 whose APK the system still keeps, sorted by name.
+   * Discovers all user spaces on the device (primary, dual-app, work/clone/private profiles) via Shizuku.
    */
-  fun loadApps(): List<AppEntry> = sortByName(installedPackages().map(::toEntry))
+  fun loadSpaces(service: IUninstallService): List<UserSpace> {
+    val decoded = ServiceProtocol.decodeUsers(service.listUsers())
+    val withPrimary = if (decoded.any { it.id == 0 }) decoded else listOf(UserSpace.PRIMARY) + decoded
+    return UserSpace.sortSpaces(withPrimary)
+  }
 
-  /** @return the current state of [pkg], or null when the system no longer knows it at all. */
-  fun loadEntry(pkg: String): AppEntry? = try {
-    toEntry(packageInfo(pkg))
-  } catch (gone: PackageManager.NameNotFoundException) {
-    null
+  /**
+   * @return installed apps plus packages uninstalled for [userId] whose APK the system still keeps, sorted by name.
+   */
+  fun loadApps(userId: Int = 0, service: IUninstallService? = null): List<AppEntry> {
+    if (userId == 0) return sortByName(installedPackages().map(::toEntry))
+    val remote = checkNotNull(service) { "查看双开空间应用需要先连接并授权 Shizuku。" }
+    return sortByName(ServiceProtocol.decodePackages(remote.listPackages(userId)))
+  }
+
+  /** @return the current state of [pkg] in [userId], or null when the system no longer knows it at all. */
+  fun loadEntry(pkg: String, userId: Int = 0, service: IUninstallService? = null): AppEntry? {
+    if (userId == 0) {
+      return try {
+        toEntry(packageInfo(pkg))
+      } catch (gone: PackageManager.NameNotFoundException) {
+        null
+      }
+    }
+    val remote = service ?: return null
+    return ServiceProtocol.decodePackages(remote.getPackage(pkg, userId)).firstOrNull()
   }
 
   fun sortByName(apps: List<AppEntry>): List<AppEntry> = apps.sortedWith { a, b -> collator.compare(a.name, b.name) }
@@ -68,6 +91,7 @@ class AppRepository(context: Context) {
       lastUpdateTime = info.lastUpdateTime,
       apkBytes = app?.let(::apkSize) ?: 0,
       sourceDir = app?.sourceDir,
+      userId = 0,
     )
   }
 

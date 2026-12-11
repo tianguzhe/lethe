@@ -3,12 +3,13 @@ package io.github.xiaolong125.lethe.core
 import java.util.Locale
 
 /**
- * Metadata for one package as seen by user 0. Icons are deliberately not stored here: they are loaded lazily
- * by [io.github.xiaolong125.lethe.data.IconLoader] so that listing hundreds of apps stays cheap.
+ * Metadata for one package in a given Android user space. Icons are deliberately not stored here: they are loaded
+ * lazily by [io.github.xiaolong125.lethe.data.IconLoader] so that listing hundreds of apps stays cheap.
  *
- * @property installed false means the package is uninstalled for user 0 but the system still keeps its APK,
+ * @property installed false means the package is uninstalled for [userId] but the system still keeps its APK,
  *   so it can be restored.
  * @property apkBytes size of base + split APKs on disk; excludes data and cache.
+ * @property userId Android user ID this entry belongs to (0 for primary space, e.g. 999 for dual-app space).
  */
 data class AppEntry(
   val pkg: String,
@@ -21,6 +22,7 @@ data class AppEntry(
   val lastUpdateTime: Long = 0,
   val apkBytes: Long = 0,
   val sourceDir: String? = null,
+  val userId: Int = 0,
 ) {
   /** Precomputed so search does not lowercase every entry on every keystroke. */
   val searchKey: String = (name + "\u0000" + pkg).lowercase(Locale.ROOT)

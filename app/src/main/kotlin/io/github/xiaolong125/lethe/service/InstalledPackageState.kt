@@ -8,10 +8,12 @@ import java.lang.reflect.Method
 object InstalledPackageState {
   /**
    * @param packageManager an `android.content.pm.IPackageManager` binder proxy.
-   * @return whether user 0 currently has [pkg] installed.
+   * @param userId target Android user ID (0 for primary user, e.g. 999 for dual-app space).
+   * @return whether [userId] currently has [pkg] installed.
    * @throws Exception when the query fails. An unreadable state must never count as successful removal.
    */
-  fun isInstalled(packageManager: Any, pkg: String): Boolean {
+  fun isInstalled(packageManager: Any, pkg: String, userId: Int = 0): Boolean {
+    require(userId >= 0) { "用户 ID 无效：$userId" }
     val api = Class.forName("android.content.pm.IPackageManager")
     // API 33+ takes `long flags`; older releases take `int flags`.
     val (query: Method, flags: Any) = try {
@@ -22,7 +24,7 @@ object InstalledPackageState {
         PackageManager.MATCH_UNINSTALLED_PACKAGES
     }
     // Include retained system APKs, but distinguish their per-user installed flag.
-    val info = query.invoke(packageManager, pkg, flags, 0) as ApplicationInfo? ?: return false
+    val info = query.invoke(packageManager, pkg, flags, userId) as ApplicationInfo? ?: return false
     check(pkg == info.packageName) { "系统返回的包名与查询目标不一致" }
     return info.flags and ApplicationInfo.FLAG_INSTALLED != 0
   }

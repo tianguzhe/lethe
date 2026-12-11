@@ -45,7 +45,7 @@ class ShizukuConnection(private val report: (String, Boolean) -> Unit) {
     .daemon(false) // Shizuku stops the service when this app process exits.
     .processNameSuffix("uninstall")
     .version(BuildConfig.VERSION_CODE)
-    .tag("user0-uninstall")
+    .tag("multiuser-uninstall")
 
   private val received = Shizuku.OnBinderReceivedListener { main.post(::refresh) }
   private val died = Shizuku.OnBinderDeadListener {
