@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/lethe_logo.webp" width="120" alt="Lethe" />
+  <img src="https://cdn.jsdelivr.net/gh/tianguzhe/Lethe@27c5324e1258cb0af6fb7edf6ca3119774822148/app/src/main/res/drawable-nodpi/lethe_logo.webp" width="120" alt="Lethe" />
 </p>
 
 <h1 align="center">Lethe</h1>
@@ -14,7 +14,7 @@ Lethe 取名自希腊神话中的「遗忘之河」。它通过 [Shizuku](https:
 
 <p align="center">
   <a href="https://github.com/tianguzhe/Lethe/raw/main/apk/Lethe.apk">
-    <img src="apk/qrcode.png" width="200" alt="扫码下载 Lethe" />
+    <img src="https://cdn.jsdelivr.net/gh/tianguzhe/Lethe@27c5324e1258cb0af6fb7edf6ca3119774822148/apk/qrcode.png" width="200" alt="扫码下载 Lethe" />
   </a>
 </p>
 
